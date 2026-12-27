@@ -31,6 +31,12 @@ test("strength, class, no records, big-endian, developer fields", async () => {
   assert.equal((await read({ sport: 17, n: 0, timer: 600, rec: () => ({}) })).session.min, 10);
   assert.equal((await read({ sport: 2, n: 600, big: true, dev: true, rec: () => ({ p: 222 }) })).session.ap, 222);
 });
+test("strength sets and effort", async () => {
+  const r = await read({ sport: 10, sub: 20, n: 600, rpe: 80, rec: () => ({ hr: 110 }), sets: [{ cat: 28, reps: 5, kg: 100 }, { rest: true }, { cat: 0, reps: 8, kg: 62.5 }, { cat: 28, reps: 4, kg: 102.5 }, { cat: 19, dur: 60 }, { cat: 21, reps: 9 }, { cat: 65534, reps: 3 }, { cat: 7 }] });
+  assert.equal(r.session.effort, 8);
+  assert.deepEqual(r.session.exercises, [{ name: "Squat", sets: [{ kg: 100, reps: 5 }, { kg: 102.5, reps: 4 }] }, { name: "Bench press", sets: [{ kg: 62.5, reps: 8 }] }, { name: "Plank", unit: "sec", sets: [{ reps: 60 }] }, { name: "Pull-up", sets: [{ reps: 9 }] }, { name: "Unknown exercise", sets: [{ reps: 3 }] }]);
+  assert.equal((await read({ sport: 2, n: 100, sets: [{ cat: 28, reps: 5 }], rec: () => ({ p: 1 }) })).session.exercises, undefined);
+});
 test("ZIP and gzip", async () => {
   const b = build({ sport: 2, n: 600, rec: () => ({ p: 210 }) });
   assert.equal((await FIT.read(buf(zip("123_ACTIVITY.fit", b)))).session.ap, 210); assert.equal((await FIT.read(buf(zlib.gzipSync(b)))).session.ap, 210);
