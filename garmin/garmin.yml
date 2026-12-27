@@ -1,0 +1,31 @@
+# Copy this file to .github/workflows/garmin.yml in your PRIVATE training-data repository.
+# It needs the secret GARMIN_PERSONAL_API_KEY there. See SETUP.md in training-app.
+name: Garmin sync
+on:
+  schedule:
+    # Just before 8:00, 14:00 and 20:00. Jobs on the full hour are often late.
+    - cron: "52 7,13,19 * * *"
+      timezone: "Europe/Berlin"
+    # Second chance. Does nothing if the first run worked.
+    - cron: "22 8,14,20 * * *"
+      timezone: "Europe/Berlin"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: garmin-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: 0xF47E/training-app
+          persist-credentials: false
+      - run: node garmin/sync.js
+        env:
+          TZ: Europe/Berlin
+          GITHUB_TOKEN: ${{ github.token }}
+          GARMIN_PERSONAL_API_KEY: ${{ secrets.GARMIN_PERSONAL_API_KEY }}

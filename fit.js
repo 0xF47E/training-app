@@ -37,10 +37,11 @@ const FIT = (() => {
   // message number: {field number: [name, scale, offset]}
   const FIELDS = {
     0: { 0: ["type"] },
-    18: { 2: ["start"], 5: ["sport"], 6: ["sub"], 7: ["elapsed", 1000], 8: ["timer", 1000], 9: ["dist", 100], 16: ["hr"], 20: ["ap"], 22: ["up"], 23: ["down"], 34: ["np"] },
+    18: { 2: ["start"], 5: ["sport"], 6: ["sub"], 7: ["elapsed", 1000], 8: ["timer", 1000], 9: ["dist", 100], 16: ["hr"], 20: ["ap"], 22: ["up"], 23: ["down"], 34: ["np"], 45: ["ftp"], 193: ["rpe", 10] },
     20: { 253: ["t"], 2: ["alt0", 5, 500], 3: ["hr"], 5: ["d", 100], 6: ["v0", 1000], 7: ["p"], 73: ["v", 1000], 78: ["alt", 5, 500] },
     21: { 253: ["t"], 0: ["event"], 1: ["kind"] },
-    34: { 253: ["t"], 5: ["local"] }
+    34: { 253: ["t"], 5: ["local"] },
+    225: { 0: ["dur", 1000], 3: ["reps"], 4: ["kg", 16], 5: ["active"], 7: ["cat"] }
   };
   function messages(u) {
     if (u.length < 14 || new TextDecoder().decode(u.subarray(8, 12)) !== ".FIT") fail("This is not a FIT file. In Garmin Connect, use Export file on the activity.");
@@ -59,7 +60,8 @@ const FIT = (() => {
       const m = { num: d.num }, want = FIELDS[d.num] || {};
       for (const [f, size, type, at] of d.fields) {
         const w = want[f], T = TYPES[type];
-        if (!T || T[0] !== size || !(w || f === 253)) continue;
+        if (!T || size % T[0] || !(w || f === 253)) continue;
+        // Some fields are lists. The first value is the one that counts.
         const x = v[T[1]](p + at, d.little); if (x === T[2]) continue;
         if (f === 253) last = x;
         if (w) m[w[0]] = x / (w[1] || 1) - (w[2] || 0);
@@ -118,6 +120,19 @@ const FIT = (() => {
     return OTHER.includes(sport) || sport === 4 || dist > 0 ? { type: "cardio", sport: "Other" } : { type: "class", name: "Training" };
   }
 
+  // Garmin's exercise categories. Names that the app already uses are spelled the same way.
+  const EXERCISES = "Bench press,Calf raise,Cardio,Carry,Chop,Core,Crunch,Curl,Deadlift,Flye,Hip raise,Hip stability,Hip swing,Hyperextension,Lateral raise,Leg curl,Leg raise,Lunge,Olympic lift,Plank,Plyo,Pull-up,Push-up,Row,Shoulder press,Shoulder stability,Shrug,Sit-up,Squat,Total body,Triceps extension,Warm-up,Run,Bike,Cardio,Move,Pose,Banded exercises,Battle rope,Elliptical,Floor climb,Indoor bike,Indoor row,Ladder,Sandbag,Sled,Sledge hammer,Stair stepper,,Suspension,Tire,,Run,Bike".split(",");
+  function strength(msgs) {
+    const by = new Map();
+    for (const m of msgs) {
+      if (m.num !== 225 || m.active !== 1) continue;
+      const hold = m.cat === 19, reps = hold ? Math.round(m.dur || 0) : m.reps; if (!reps) continue;
+      const cat = m.cat ?? 65534; if (!by.has(cat)) by.set(cat, { name: EXERCISES[cat] || "Unknown exercise", ...(hold ? { unit: "sec" } : {}), sets: [] });
+      by.get(cat).sets.push({ ...(m.kg ? { kg: Math.round(m.kg * 4) / 4 } : {}), reps });
+    }
+    return [...by.values()];
+  }
+
   // thresholds: day -> {ftp, runFtp, lthr}. Returns the fields of a session, plus notes for the person.
   async function read(buffer, thresholds = () => ({})) {
     let msgs; const raw = await unpack(new Uint8Array(buffer));
@@ -159,7 +174,9 @@ const FIT = (() => {
       if (a > 0) fit.dec = r1((1 - ef(both.slice(half)) / a) * 100);
     }
     if (Object.keys(fit).length) o.fit = fit;
-    return { session: o, notes };
+    if (s.rpe >= 1 && s.rpe <= 10) o.effort = Math.round(s.rpe);
+    if (k.type === "strength" || k.type === "mobility") { const x = strength(msgs); if (x.length) o.exercises = x; }
+    return { session: o, notes, ftp: s.ftp };
   }
   return { read, crc };
 })();

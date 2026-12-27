@@ -25,7 +25,34 @@ Create a second repository named `training-data`. Set it to **Private** and tick
 
 In the app open **Plan > Sync between devices**. Enter `YOURNAME/training-data` and the token, then tap **Connect**.
 
-## 5. Get more out of the statistics
+## 5. Fetch everything from Garmin automatically (optional)
+Three times a day, shortly before 8:00, 14:00 and 20:00 German time, GitHub fetches your new activities, vitals, sleep and performance values. It runs inside your private `training-data` repository, so no device has to be on.
+
+1. **Create a Garmin key.** Open https://connect.garmin.com/app/settings/personalApiToken and choose **Create Key**. Pick how long it is valid, up to one year. Garmin shows it only once.
+2. **Save it on GitHub.** In `training-data` open **Settings > Secrets and variables > Actions > New repository secret**. Name: `GARMIN_PERSONAL_API_KEY`. Paste the key as the value. Never put it in a file, a chat or the `training-app` repository.
+3. **Add the schedule.** In `training-data` choose **Add file > Create new file** and name it `.github/workflows/garmin.yml`. Paste the contents of `garmin/garmin.yml` from `training-app` and commit to `main`.
+4. **Start it once.** Open **Actions > Garmin sync > Run workflow**. The last 3 months arrive in steps of 40 activities. Start it again, or let the next runs do the rest.
+
+**Vitals** and **Plan** in the app show the last Garmin sync, or what went wrong.
+
+**What counts when values differ**
+- Sessions you edited or deleted in the app stay that way. Later changes in Garmin Connect are not copied.
+- If you logged the same session by hand before the sync, Garmin only fills the empty fields.
+- Vitals you typed in or changed stay. Garmin updates only its own values.
+- **Thresholds are different: Garmin always wins.** If it has a value for FTP, threshold pace, threshold or maximum heart rate, yours is replaced at the next sync. Change it in Garmin Connect instead.
+- Strength sets are what your watch recorded. Check the exercises and reps now and then.
+
+**When the key expires,** Garmin emails you about a week before. Create a new key and update the secret. Nothing is lost, the next run fetches what is missing.
+
+**To stop,** open **Actions > Garmin sync**, then the menu with three dots > **Disable workflow**, and delete the key at Garmin.
+
+**Keep in mind**
+- The watch has to sync with Garmin Connect first. GitHub sometimes starts jobs late. If the first run fails, a second one follows half an hour later.
+- The schedule runs the script from the `main` branch of `training-app`. Whoever can change that branch could get at your Garmin key, so don't give anyone else write access.
+- Garmin allows this for personal, non-commercial use.
+- GitHub includes a monthly amount of computing time for private repositories. A few short runs a day should stay well below it.
+
+## 6. Get more out of the statistics
 Everything here is optional. The app calculates what it can from what you enter, and leaves out the rest.
 
 **Thresholds.** Open **Vitals > Thresholds** and enter what you know: bike and running FTP, threshold pace, threshold and maximum heart rate. When a value changes, save it with a new date. Older sessions keep the scores from their time.
@@ -45,9 +72,9 @@ Everything here is optional. The app calculates what it can from what you enter,
 - **Hike and ruck energy:** the LCDA backpacking equation, for level ground up to 7.2 km/h. It leaves out the climb and the terrain, so the real number is higher in the hills. The lifting work of the climb is shown separately.
 
 ## Good to know
-- Vitals are health data. They sync to `training-vitals.json` in your private `training-data` repository, next to your sessions.
+- Vitals are health data. They sync to `training-vitals.json` in your private `training-data` repository, next to your sessions. With the Garmin sync, `garmin-sync.json` holds its last report and what it already fetched.
 - Open the app once with internet on each device. After that it works offline.
 - Offline sessions sync when the app is open and has a connection.
 - If you edit the same session on two devices, the latest edit wins.
 - If you lose a phone, delete the token on GitHub and create a new one.
-- **Plan > Your data** exports a backup file with sessions and vitals, or a CSV that Excel can open.
+- **Plan > Your data** exports a backup file with sessions and vitals, or CSV files of sessions and vitals that Excel can open.
