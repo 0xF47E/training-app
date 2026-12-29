@@ -100,6 +100,15 @@ const M = (() => {
     const s = sd(loads); if (!(s > 1e-9)) return null;
     const m = mean(loads) / s; return { load: sum, monotony: m, strain: sum * m };
   }
+  // Load is cut along an exponential curve over the last 14 days, by half on average (Bosquet et al. 2007).
+  const taperShare = left => left > 14 ? 1 : Math.exp(-1.5936 * (14.5 - left) / 14);
+  // loads: every day up to today. days: from today to the event. The last point is the morning of the event.
+  function forecast(loads, weekly, days, taper = true) {
+    if (!(days >= 1) || !(weekly >= 0) || !loads.length) return null;
+    const plan = Array.from({ length: days - 1 }, (_, i) => weekly / 7 * (taper ? taperShare(days - 1 - i) : 1));
+    const p = pmc([...loads, ...plan, 0]).slice(-days - 1), eve = p[days - 1];
+    return { plan, curve: [...p.slice(0, days), { ctl: eve.ctl, atl: eve.atl, tsb: p[days].tsb }] };
+  }
   // Riegel 1981, for efforts of 3.5 to 230 minutes.
   const riegel = (min, km, target) => ok(min, km, target) && min >= 3.5 && min <= 230 ? min * (target / km) ** 1.06 : null;
 
@@ -115,12 +124,49 @@ const M = (() => {
     });
   }
 
+  // Values per day, the last one is today. HRV and heart rate count as 7 day averages, sleep as last night.
+  function readiness({ hrv = [], rhr = [], sleep = [] }) {
+    const count = a => a.slice(-60).filter(x => x != null).length, most = Math.max(count(hrv), count(rhr), count(sleep));
+    const rows = {}, known = {};
+    for (const [k, a] of [["hrv", hrv], ["rhr", rhr]]) if (count(a) >= 14) { known[k] = a; const n = normal(a, k === "hrv").at(-1); if (n.avg != null) rows[k] = { ...n, warn: k === "hrv" ? n.avg < n.lo : n.avg > n.hi }; }
+    if (count(sleep) >= 14) {
+      known.sleep = sleep; const last = sleep.at(-1), before = sleep.slice(-61, -1).filter(x => x != null);
+      if (last != null) { const avg = mean(before); rows.sleep = { last, avg, warn: last < avg - 1 - 1e-9 }; }
+    }
+    if (!Object.keys(known).length) return { hint: "new", most, rows };
+    // HRV and sleep show whether last night has arrived. Resting heart rate changes during the day, so it only counts alone.
+    const night = [known.hrv, known.sleep].filter(Boolean), fresh = (night.length ? night : [known.rhr]).some(a => a.at(-1) != null);
+    const warns = Object.keys(rows).filter(k => rows[k].warn);
+    return { hint: !fresh || !Object.keys(rows).length ? "wait" : rows.hrv?.warn || warns.length > 1 ? "easy" : warns.length ? "watch" : "go", rows, warns, most };
+  }
+
+  /* ---------- records ---------- */
+  // Faster than any human: an error of the watch.
+  const FASTEST = { 1000: 130, 5000: 750, 10000: 1560, 21098: 3400 };
+  // Best value per kind with the one before it. Always worked out anew, so corrections and deletions count.
+  function records(sessions) {
+    const out = new Map(), order = [...sessions].sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (a.created || 0) - (b.created || 0));
+    const see = (group, key, name, v, s, low) => {
+      if (!ok(v)) return; const id = group + "|" + key, r = out.get(id);
+      if (r && !(low ? v < r.v : v > r.v)) return;
+      out.set(id, { group, key, name, v, date: s.date, id: s.id, ...(r ? { prev: r.v, prevDate: r.date } : {}) });
+    };
+    for (const s of order) {
+      if (s.type === "strength") for (const x of s.exercises || []) { const n = (x.name || "").trim(); if (n && x.unit !== "sec" && !/^unknown/i.test(n)) see("lift", n.toLowerCase(), n, best1rm(x.sets), s); }
+      if (s.type !== "cardio") continue;
+      if (s.sport === "Run") for (const d in FASTEST) if (s.fast?.[d] >= FASTEST[d]) see("run", d, d, s.fast[d], s, true);
+      if (s.sport === "Run" || s.sport === "Ride") for (const n of [5, 60, 300, 1200]) see(s.sport === "Run" ? "runPower" : "bikePower", n, n, s.fit?.best?.[n], s);
+      if (s.sport === "Walk or hike") { see("hike", "km", "km", s.km, s); see("hike", "up", "up", s.up, s); if (s.km >= 5) see("hike", "pack", "pack", s.pack, s); }
+    }
+    return [...out.values()];
+  }
+
   /* ---------- second by second ---------- */
   function rolling(a, n) { let t = 0; const out = []; for (let i = 0; i < a.length; i++) { t += a[i]; if (i >= n) t -= a[i - n]; if (i >= n - 1) out.push(t / n); } return out; }
   // 30 s rolling mean, fourth power, mean, fourth root.
   function normalized(a) { if (a.length < 60) return null; return mean(rolling(a, 30).map(x => x ** 4)) ** .25; }
   const bestMean = (a, n) => a.length < n ? null : rolling(a, n).reduce((m, x) => Math.max(m, x), 0);
 
-  return { mean, sd, e1rm, best1rm, volume, runCost, slopeFactor, gradeRatio, hrScore, analyse, pmc, monotony, riegel, normal, normalized, bestMean };
+  return { mean, sd, e1rm, best1rm, volume, runCost, slopeFactor, gradeRatio, hrScore, analyse, pmc, monotony, riegel, normal, readiness, taperShare, forecast, records, normalized, bestMean };
 })();
 if (typeof module !== "undefined") module.exports = M;

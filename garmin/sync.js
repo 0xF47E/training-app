@@ -45,6 +45,11 @@ function exactNames(exercises, sets) {
     const n = subs[0].toLowerCase().replace(/_/g, " ").trim(); return { ...x, name: n[0].toUpperCase() + n.slice(1) };
   });
 }
+// Garmin's fastest times inside a run, in seconds.
+function splits(a) {
+  const o = {}; for (const d of [1000, 5000, 10000, 21098]) { const v = a["fastestSplit_" + d]; if (isNum(v) && v > 0) o[d] = round(v, 1); }
+  return Object.keys(o).length ? o : null;
+}
 // a: entry of the activity list, more: summaryDTO of the activity, read: result of FIT.read
 function toSession(a, more, read) {
   const k = kindOf(a.activityType?.typeKey, a.distance), date = String(a.startTimeLocal || "").slice(0, 10);
@@ -60,13 +65,14 @@ function toSession(a, more, read) {
   const rpe = more.directWorkoutRpe, effort = Math.round(rpe >= 10 ? rpe / 10 : rpe || f?.effort || 0); if (effort >= 1 && effort <= 10) o.effort = effort;
   if (same && f.fit) o.fit = f.fit;
   if ((k.type === "strength" || k.type === "mobility") && f?.exercises) o.exercises = exactNames(f.exercises, a.summarizedExerciseSets);
+  const fast = k.sport === "Run" && splits(a); if (fast) o.fast = fast;
   if (!o.min && !o.km) return null;
   const at = isNum(a.beginTimestamp) ? a.beginTimestamp : Date.parse(String(a.startTimeGMT || date).replace(" ", "T") + (a.startTimeGMT ? "Z" : ""));
   // The start time counts as time of the edit. So every change made in the app is newer and wins.
   return { id: "garmin-" + a.activityId, ...k, date, created: at, updated: at, garmin: a.activityId, ...o };
 }
 const near = (x, n) => x.type === n.type && (x.type !== "cardio" || x.sport === n.sport) && x.date === n.date && (!x.min || !n.min || Math.abs(x.min - n.min) <= Math.max(5, .2 * n.min));
-const FILL = ["min", "km", "hr", "ap", "np", "up", "down", "pack", "effort", "fit"];
+const FILL = ["min", "km", "hr", "ap", "np", "up", "down", "pack", "effort", "fit", "fast"];
 // Which session each activity went to. Remembered, so a deleted session doesn't come back.
 function noteHandled(items, handled) { for (const x of Object.values(items)) if (x.garmin && !x.deleted) handled[x.garmin] = x.id; return handled; }
 function isDone(id, items, handled) {
@@ -86,6 +92,16 @@ function addSessions(items, sessions, handled) {
       items[x.id] = x; handled[s.garmin] = x.id;
     } else { items[s.id] = s; handled[s.garmin] = s.id; }
     n++;
+  }
+  return n;
+}
+
+// Runs imported before the app knew about fastest times get them once. Nothing else in them changes.
+function addSplits(items, runs, handled) {
+  let n = 0;
+  for (const [id, fast] of runs) {
+    const x = items["garmin-" + id] || items[handled[id]];
+    if (x && !x.deleted && x.garmin === id && x.sport === "Run" && x.fast == null) { items[x.id] = { ...x, fast, updated: x.updated + 1 }; n++; }
   }
   return n;
 }
@@ -283,7 +299,7 @@ async function run(env = process.env, now = Date.now()) {
   if (env.GITHUB_EVENT_NAME === "schedule" && slotUsed(last, now, zone)) { say("This time slot is already done. Garmin was not contacted."); return "skipped"; }
   if (last?.until > now) { say("Garmin asked for a break until " + new Date(last.until).toISOString() + ". Garmin was not contacted."); return "skipped"; }
 
-  const today = local(now, zone).day, sessions = [], sets = []; state.from ||= addDays(today, -HISTORY);
+  const today = local(now, zone).day, sessions = [], sets = [], runs = []; state.from ||= addDays(today, -HISTORY);
   let status = "ok", message, until, added = 0, days = 0, left = state.left || 0, vitalsDone = false;
   const items = await hub.items(LOG), work = await hub.items(VITALS); noteHandled(items, state.handled);
   const api = garmin(env.GARMIN_API_URL || "https://personal.connectapi.garmin.com", env.PAUSE_MS ? +env.PAUSE_MS : 1000);
@@ -294,8 +310,10 @@ async function run(env = process.env, now = Date.now()) {
     addThresholds(work, state.seen, today);
     const v = await fetchVitals(api, state, today, state.from); sets.push(...v.all); vitalsDone = v.complete; if (v.stop) throw v.stop;
 
-    // Once the history is complete, looking back 90 days finds late uploads as well.
-    const missing = (await listActivities(api, state.complete ? addDays(today, -HISTORY) : state.from)).filter(a => !isDone(a.activityId, items, state.handled) && toSession(a));
+    // Once the history is complete, looking back 100 days finds late uploads as well.
+    const list = await listActivities(api, state.complete ? [addDays(today, -HISTORY - 10), state.from].sort()[1] : state.from);
+    for (const a of list) { const fast = splits(a); if (fast) runs.push([a.activityId, fast]); }
+    const missing = list.filter(a => !isDone(a.activityId, items, state.handled) && toSession(a));
     left = missing.length; let failed = 0;
     for (const a of missing.slice(0, BATCH)) {
       const id = a.activityId, more = await api.get("/activity-service/activity/" + id), part = !!a.parentId;
@@ -314,7 +332,7 @@ async function run(env = process.env, now = Date.now()) {
   }
   // Also after a stop: everything read so far is saved.
   const byDay = sets.map(toDays);
-  if (sessions.length) { let first = true; await saveItems(hub, LOG, items => { const n = addSessions(items, sessions, state.handled); if (first) { added = n; first = false; } return n; }); }
+  if (sessions.length || runs.length) { let first = true; await saveItems(hub, LOG, items => { const n = addSessions(items, sessions, state.handled); if (first) { added = n; first = false; } return addSplits(items, runs, state.handled) + n; }); }
   await saveItems(hub, VITALS, items => { days = 0; for (const d of byDay) days += addVitals(items, d); return days + addThresholds(items, state.seen, today); });
   if (vitalsDone) state.vitals = today;
   state.last = { at: now, status, added, ...(message ? { message } : {}), ...(until ? { until } : {}) }; if (status === "ok") state.ok = now; state.left = left;

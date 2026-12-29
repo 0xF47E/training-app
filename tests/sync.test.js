@@ -100,3 +100,14 @@ test("three times a day", async t => {
   w.fail = { "/search/activities": 503 }; assert.equal(await go("2026-12-21T06:52:00Z"), "error"); w.fail = {}; assert.equal(await go("2026-12-21T07:22:00Z"), "ok");
   assert.equal(await go("2027-07-01T05:52:00Z"), "ok"); assert.equal(await go("2027-07-01T06:22:00Z"), "skipped"); // summer time
 });
+
+test("fastest times: with new runs, and once for earlier ones", async t => {
+  const w = await world(t), run = (id, n, o) => act(id, day(n), "running", { distance: 10000, ...o }); w.acts = [run(1, 1), run(2, 2), run(3, 3), act(9, day(4), "cycling", { distance: 9000, fastestSplit_5000: 500 })];
+  w.set("training-log.json", { version: 1, items: { h1: { id: "h1", type: "cardio", sport: "Run", date: day(3), min: 60, created: 5, updated: 500 } } });
+  await w.run(); let i = w.items(); assert.equal(i["garmin-1"].fast, undefined); const asked = w.asked.length; await w.run(); const usual = w.asked.length - asked;
+  i["garmin-1"] = { ...i["garmin-1"], km: 9.5, updated: NOW }; i["garmin-2"] = { id: "garmin-2", deleted: true, updated: NOW }; w.set("training-log.json", { version: 1, items: i });
+  for (const a of w.acts) Object.assign(a, { fastestSplit_1000: 250.04, fastestSplit_5000: 1400, fastestSplit_21098: null }); w.acts.push(run(4, 0, { fastestSplit_1000: 245 })); w.asked = []; await w.run();
+  const n = w.items(), fast = { 1000: 250, 5000: 1400 }; assert.deepEqual(n["garmin-1"], { ...i["garmin-1"], fast, updated: NOW + 1 }); assert.deepEqual(n["garmin-2"], i["garmin-2"]); assert.deepEqual(n.h1.fast, fast); assert.equal(n["garmin-9"].fast, undefined); assert.deepEqual(n["garmin-4"].fast, { 1000: 245 });
+  assert.equal(w.asked.length, usual + 2, "only the new run is fetched"); assert.equal(w.state().last.added, 1);
+  n["garmin-1"] = { ...n["garmin-1"], fast: {} }; w.set("training-log.json", { version: 1, items: n }); await w.run(); assert.deepEqual(w.items(), n, "removed times stay removed");
+});
