@@ -63,7 +63,15 @@ Everything here is optional. The app calculates what it can from what you enter,
 
 **FIT files.** They give exact normalized power, graded pace, time in zones and best power. On the PC, open the activity on connect.garmin.com, open its menu (gear or three dots) and export the original file. In the app choose **Add from FIT file** on the Log page. You can pick the ZIP as it is. The file is read on your device and not uploaded. Only the results are saved.
 
+**Readiness.** The Log page compares HRV, resting heart rate and sleep with your own normal values. It needs 14 days of data.
+
+**Event goal.** Under **Progress > Event goal** enter a race or a ruck. The app shows your expected fitness and form on that morning, with a taper in the last two weeks.
+
+**Records.** Under **Progress > Records**. Fastest running times come from the Garmin sync, best power from FIT files. Records go back as far as your log does. If the watch recorded a wrong time or power, open the session and use the **Remove ... from records** link at the bottom. Wrong reps or weights can simply be corrected.
+
 ### Where the numbers come from
+- **Readiness:** HRV warns when its 7-day average falls below your normal range (60-day average, plus and minus half a standard deviation), resting heart rate when it rises above it, sleep when last night was over an hour shorter than usual. Low HRV or two warnings suggest an easy day. Studies support timing hard sessions by the 7-day HRV average, with small effects. The exact rule is made for this app and is not medical advice. Trust how you feel over the hint.
+- **Forecast:** continues your fitness and fatigue with the same load every week, spread evenly. The taper cuts the load by half on average over 14 days. A review by Bosquet and others (2007) found the best results with 41 to 60 % less volume over two weeks, at the same intensity and number of sessions. The app cuts the stress score, which is close to that but not the same. It names no ideal form for race day, because there is no solid evidence for one that we know of.
 - **Stress score:** 100 is one hour at your threshold. The app uses the first it can: the score you typed in, power, pace, heart rate, or effort and duration. Scores from heart rate, effort, average power or an estimated graded pace are marked as estimated. The effort version, hours × (effort ÷ 10)² × 100, is a simple rule made for this app, not a published formula.
 - **Heart rate score:** Banister's TRIMP compared with one hour at threshold. It uses the factor 1.92 from his formula for men. His factor for women is 1.67, which would give slightly different scores.
 - **Fitness, fatigue, form:** averages over 42 and 7 days. "All endurance" is run, ride, swim and row. Strength, hikes and classes have their own curves.

@@ -50,6 +50,7 @@ nav button[aria-current]{color:var(--ink);box-shadow:inset 0 5px var(--ink)}
 .mark{width:100%;max-width:64px;height:15px;border-radius:3px;background:var(--c)}
 .mark.todo{background:none;border:2px dashed var(--c)}
 .key{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:15px;margin-top:10px;color:var(--soft)}.key span{display:flex;gap:7px;align-items:center}
+#records td+td{white-space:nowrap}.recs{list-style:none;margin:10px 0 0;padding:0}.recs li{padding:4px 0}
 .facts{display:flex;flex-wrap:wrap;gap:6px 28px;margin-top:14px}.facts b{font:750 22px "Sofia Sans Condensed","Arial Narrow",sans-serif}
 .start{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
 .start button{min-height:64px;padding:10px 12px;border-left:12px solid var(--c);background:var(--weekend);font-weight:650;line-height:1.2}
@@ -204,7 +205,7 @@ let view="log",draft=read("draft"),calYear=+today().slice(0,4),calMonth=+today()
 let toastT;function toast(msg,label,fn){const t=$("#toast");t.replaceChildren(h("span",{},msg),label?h("button",{onclick:()=>{t.hidden=true;fn()}},label):"");t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,label?8000:4500)}
 function go(v){view=v;render();scrollTo(0,0)}
 // Background sync must never disturb a field someone is typing in.
-function softRender(){if(view==="form")return;if((view==="settings"||view==="vitals")&&document.activeElement?.matches("input"))return;render()}
+function softRender(){if(view==="form")return;if((view==="settings"||view==="vitals"||view==="progress")&&document.activeElement?.matches("input"))return;render()}
 const key=()=>h("div",{class:"key"},Object.entries(TYPES).map(([k,v])=>h("span",{class:k},h("i",{class:"dot"}),v)));
 function title(s){return s.type==="cardio"?s.sport||"Endurance":s.type==="class"?s.name||TYPES.class:s.type==="mobility"?"Mobility, bodyweight":"Strength"}
 function setText(x){const st=x.sets||[];if(!st.length)return"";const ks=new Set(st.map(q=>q.kg??""));const u=x.unit==="sec"?" s":"";
@@ -235,15 +236,65 @@ function met(mon){const g=settings();const w=weekStats(mon);return w.n>=g.goal&&
 function streak(){let m=monday(today()),n=met(m)?1:0;for(;;){m=addDays(m,-7);if(met(m))n++;else return n}}
 
 /* ---------- log ---------- */
+/* ---------- today: readiness, event, new records ---------- */
+// Stress score per day for a group, from the first scored session to today.
+function groupLoads(g){const t=today(),a=sessions().filter(s=>s.date<=t&&inGroup(s,g)&&stats(s).tss!=null);return a.length?dayLoads(a,a.at(-1).date,s=>stats(s).tss).v:[]}
+const signed=v=>String(Math.round(v)||0).replace("-","−");
+function readinessSection(){const t=today(),days=Array.from({length:67},(_,i)=>addDays(t,i-66)),by=Object.fromEntries(entries("v").map(x=>[x.date,x])),get=f=>days.map(d=>by[d]?.[f]??null);
+  const r=M.readiness({hrv:get("hrv"),rhr:get("rhr"),sleep:get("sleep")});if(!r.most)return null;
+  const box=(head,...kids)=>h("section",{class:"today",style:"margin-top:18px"},h("h2",{},head),...kids);
+  if(r.hint==="new")return box("Readiness",h("p",{class:"soft"},"Appears once you have 14 days of HRV, resting heart rate or sleep. You have "+r.most+"."));
+  const why={hrv:"HRV is below your normal range",rhr:"resting heart rate is above your normal range",sleep:"you slept more than an hour less than usual"},n=v=>f1(Math.round(v)),q=r.rows,loads=groupLoads("all"),plan=(settings().plan?.[dow(t)]||[]).filter(k=>TYPES[k]);
+  const text=(r.warns||[]).map(k=>why[k]).join(", and "),cap=s=>s[0].toUpperCase()+s.slice(1);
+  const head={go:"Train as planned",watch:"Fine to train",easy:"Consider an easy day",wait:"Waiting for last night's values"}[r.hint];
+  return box(head,h("p",{},r.hint==="go"?"Nothing stands out.":r.hint==="wait"?(read("garmin")?"They come with the next Garmin sync.":"Enter them under Vitals to get a hint for today."):r.hint==="watch"?"Keep an eye on it: "+text+".":cap(text)+"."),
+    h("div",{class:"facts"},q.hrv?h("span",{},h("b",{},n(q.hrv.avg)+" ms")," HRV, 7 days (normal "+n(q.hrv.lo)+" to "+n(q.hrv.hi)+")"):null,q.rhr?h("span",{},h("b",{},n(q.rhr.avg)+" bpm")," resting, 7 days (normal "+n(q.rhr.lo)+" to "+n(q.rhr.hi)+")"):null,q.sleep?h("span",{},h("b",{},human(q.sleep.last*60))," sleep (usually "+human(q.sleep.avg*60)+")"):null,loads.length?h("span",{},h("b",{},signed(M.pmc(loads).at(-1).tsb))," endurance form"):null),
+    plan.length?h("p",{class:"soft",style:"margin-top:8px"},"Planned today: "+plan.map(k=>TYPES[k]).join(", ")+"."):null)}
+const events=()=>(settings().events||[]).filter(e=>e&&typeof e.date==="string"&&e.date>=today()).sort((a,b)=>a.date.localeCompare(b.date));
+const daysTo=d=>Math.round((U(d)-U(today()))/864e5),inDays=n=>n===0?"today":n===1?"tomorrow":"in "+n+" days";
+const nextEvent=()=>{const e=events()[0];return e?h("p",{class:"event",style:"margin-top:14px"},h("b",{},e.name)," "+inDays(daysTo(e.date))+". ",h("button",{type:"button",class:"link",onclick:()=>{go("progress");$("#event")?.scrollIntoView()}},"Show forecast")):null};
+const RUNS={1000:"1 km",5000:"5 km",10000:"10 km",21098:"Half marathon"},SECS={5:"5 seconds",60:"1 minute",300:"5 minutes",1200:"20 minutes"},secs=v=>clock(Math.round(v)/60);
+// group: [title, name of a record, value]
+const REC={lift:["Strength, estimated 1RM",r=>r.name,v=>f1(Math.round(v*2)/2)+" kg"],run:["Running, fastest time",r=>RUNS[r.key],secs],bikePower:["Bike, best power",r=>SECS[r.key],v=>v+" W"],runPower:["Running, best power",r=>SECS[r.key],v=>v+" W"],hike:["Walk, hike, ruck",r=>({km:"Longest distance",up:"Most climb",pack:"Heaviest pack, 5 km or more"})[r.key],(v,r)=>r.key==="km"?f1(v)+" km":r.key==="up"?f1(v)+" m":f1(v)+" kg"]};
+const allRecords=()=>M.records(sessions().filter(s=>s.date<=today())),openRecord=r=>()=>edit(items[r.id]);
+function newRecords(){const from=addDays(today(),-13),a=allRecords().filter(r=>r.prev!=null&&r.date>=from&&REC[r.group][2](r.v,r)!==REC[r.group][2](r.prev,r)).sort((x,y)=>y.date.localeCompare(x.date));if(!a.length)return null;
+  return h("section",{},h("h2",{},"New records, last 14 days"),h("ul",{class:"recs"},a.slice(0,5).map(r=>{const[g,n,f]=REC[r.group];return h("li",{},h("button",{class:"link",onclick:openRecord(r)},(r.group==="bikePower"?"Bike, ":r.group==="runPower"?"Running power, ":r.group==="run"?"Fastest ":"")+n(r))," ",h("b",{},f(r.v,r)),h("span",{class:"soft"}," (before: "+f(r.prev,r)+")"))})),
+    a.length>5?h("button",{class:"link",onclick:()=>{go("progress");$("#records")?.scrollIntoView()}},"Show all records"):null)}
+function recordsSection(){const a=allRecords();if(!a.length)return null;
+  return h("section",{id:"records"},h("h2",{},"Records"),h("p",{class:"soft"},"Since your first logged session. If a value is wrong, open the session and correct it."),Object.entries(REC).map(([g,[title,name,f]])=>{const rs=a.filter(r=>r.group===g);if(!rs.length)return null;g==="lift"?rs.sort((x,y)=>x.name.localeCompare(y.name)):rs.sort((x,y)=>x.key-y.key||0);
+    return h("div",{class:"tbl",style:"margin-top:18px"},h("table",{},h("tr",{},h("th",{},title),h("th",{},"Best"),h("th",{},"Date"),h("th",{},"Before")),rs.map(r=>h("tr",{},h("td",{},name(r)),h("td",{},f(r.v,r)),h("td",{},h("button",{class:"link","aria-label":"Open session from "+r.date,onclick:openRecord(r)},r.date)),h("td",{},r.prev!=null?f(r.prev,r):"")))))}))}
+const evForm={};
+function eventSection(){const list=events(),e=list[0],F=evForm,msg=h("p",{class:"danger",role:"alert"}),clear=()=>{for(const k in F)delete F[k]},store=a=>put({...settings(),events:a}),out=[h("h2",{},"Event goal")];
+  if(e){const n=daysTo(e.date),g=GROUPS[e.group]?e.group:"all",loads=groupLoads(g),span=Math.min(28,loads.length),usual=span?loads.slice(-span).reduce((a,b)=>a+b,0)/span*7:0,weekly=e.weekly??usual,r=v=>Math.round(v);
+    out.push(h("p",{},h("b",{},e.name)," on "+short(e.date)+", "+inDays(n)+"."));
+    const A=M.forecast(loads,weekly,n),B=M.forecast(loads,weekly,n,false);
+    if(!loads.length)out.push(h("p",{class:"soft"},"No stress scores yet for "+GROUPS[g]+". The forecast appears once you have logged a scored session."));
+    else if(!A)out.push(h("p",{class:"soft"},"Your form this morning is "+signed(M.pmc(loads).at(-1).tsb)+". Good luck!"));
+    else{const end=A.curve.at(-1),flat=B.curve.at(-1),x=A.curve.map((_,i)=>addDays(today(),i)),sum=a=>r(a.reduce((p,q)=>p+q,0)),w1=A.plan.slice(-7),w2=A.plan.slice(-14,-7),plot=(k,l)=>lines({x,h:k==="tsb"?160:200,series:[{name:"With taper",c:"var(--fit)",v:A.curve.map(q=>q[k])},{name:"Same load until the event",c:"var(--fat)",v:B.curve.map(q=>q[k])}],zero:k==="tsb",tick:signed,label:l+" until the event"});
+      out.push(h("div",{class:"facts"},h("span",{},h("b",{},signed(end.ctl))," fitness that morning (now "+signed(A.curve[0].ctl)+")"),h("span",{},h("b",{},signed(end.tsb))," form that morning (without taper "+signed(flat.tsb)+")")),
+        h("p",{style:"margin-top:8px"},"Based on "+r(weekly)+" stress score per week"+(e.weekly!=null?", as you entered.":", your average of the last "+(span===28?"4 weeks":span+(span===1?" day":" days"))+".")+(w2.length?" Taper: about "+sum(w2)+(w2.length<7?" in the "+w2.length+(w2.length===1?" day":" days")+" before the last week":" in the week before last")+", then "+sum(w1)+" in the last "+w1.length+" days before the event.":w1.length?" Taper: about "+sum(w1)+" in total until the event.":"")),
+        h("h3",{style:"margin-top:18px"},"Fitness"),plot("ctl","Fitness"),h("h3",{style:"margin-top:18px"},"Form"),plot("tsb","Form"),
+        h("p",{class:"soft small",style:"margin-top:8px"},"Assumes evenly spread training. In the taper, do less but keep the intensity and the number of sessions. The forecast does not predict your result."),
+        loads.length<42?h("p",{class:"soft small"},"You have "+loads.length+(loads.length===1?" day":" days")+" of data here. The forecast means little before about 42."):null,
+        table(["Date","Fitness","Form","Fitness without taper","Form without taper"],x.map((d,i)=>[d,signed(A.curve[i].ctl),signed(A.curve[i].tsb),signed(B.curve[i].ctl),signed(B.curve[i].tsb)])))}}
+  else out.push(h("p",{class:"soft"},"Enter a race or a ruck to see your expected fitness and form on that day."));
+  const val=(k,d)=>F[k]??d,inp=(k,l,p={})=>h("label",{},l,h("input",{name:"ev"+k,value:val(k,""),autocomplete:"off",...p,oninput:q=>F[k]=q.target.value})),oneOf=["all","Run","Ride","Swim","Row","Walk or hike"];
+  if(list.length)out.push(h("ul",{class:"recs",style:"margin-top:16px"},list.map(q=>h("li",{},q.name+", "+q.date+" ",h("button",{class:"link","aria-label":"Edit "+q.name,onclick:()=>{clear();Object.assign(F,{id:q.id,name:q.name,date:q.date,group:q.group,weekly:q.weekly==null?"":String(q.weekly),open:true});render();$("[name=evname]").focus()}},"Edit")," ",h("button",{class:"link danger","aria-label":"Delete "+q.name,onclick:()=>{const old=settings().events;if(F.id===q.id)clear();store(old.filter(z=>z.id!==q.id));render();toast("Event deleted","Undo",()=>{store([...(settings().events||[]).filter(z=>z.id!==q.id),q]);render()})}},"Delete")))));
+  out.push(h("details",{class:"more",open:!!F.open||!list.length,ontoggle:q=>F.open=q.target.open||undefined},h("summary",{},F.id?"Edit event":"Add an event"),h("form",{class:"form",style:"margin-top:12px",onsubmit:q=>{q.preventDefault();const name=(F.name||"").trim(),raw=(F.weekly||"").trim(),weekly=raw?num(raw):null;
+      if(!name)return void(msg.textContent="Enter a name.");if(!F.date||F.date<today())return void(msg.textContent="Choose today or a day in the future.");if(raw&&(!/^\d+([.,]\d+)?$/.test(raw)||weekly>5000))return void(msg.textContent="The weekly load can't be read. Type a number, like 350.");
+      const o={id:F.id||newId(),name,date:F.date,group:F.group||"all",...(weekly!=null?{weekly}:{})};store([...events().filter(z=>z.id!==o.id),o]);clear();render();toast("Event saved")}},
+    h("div",{class:"two"},inp("name","Name",{placeholder:"Berlin Half"}),inp("date","Date",{type:"date",min:today()}),h("label",{},"Sport",h("select",{name:"evgroup",onchange:q=>F.group=q.target.value},oneOf.map(k=>h("option",{value:k,selected:val("group","all")===k},GROUPS[k])))),inp("weekly","Stress score per week (optional)",{inputmode:"decimal",placeholder:"Your average"})),msg,
+    h("div",{class:"row"},h("button",{class:"btn main"},"Save event"),F.id?h("button",{type:"button",class:"link",onclick:()=>{clear();render()}},"Cancel"):null))));
+  return h("section",{id:"event"},out)}
 function viewLog(){const t=today(),mon=monday(t),g=settings(),w=weekStats(mon),st=streak(),all=sessions();
   const left=Math.max(0,g.goal-w.n);
-  return[h("h1",{},w.n>=g.goal?"Session goal reached":left+(left===1?" session":" sessions")+" to go this week"),
+  return[h("h1",{},w.n>=g.goal?"Session goal reached":left+(left===1?" session":" sessions")+" to go this week"),nextEvent(),readinessSection(),
   h("div",{class:"week"},DAYS.map((d,i)=>{const day=addDays(mon,i),done=w.a.filter(s=>s.date===day),pl=(g.plan?.[i]||[]).filter(k=>TYPES[k]&&!done.some(s=>s.type===k));
     return h("button",{class:(i>4?"we ":"")+(day===t?"now":""),onclick:()=>openDay(day),"aria-label":d+" "+short(day)+". Done: "+(done.map(title).join(", ")||"nothing")+". Planned: "+(pl.map(k=>TYPES[k]).join(", ")||"nothing")},h("span",{class:"small soft"},d),h("span",{class:"num"},+day.slice(8)),done.map(s=>h("i",{class:"mark "+s.type})),pl.map(k=>h("i",{class:"mark todo "+k})))})),
   key(),h("p",{class:"small soft"},"Dashed means planned and not done yet."),
   h("div",{class:"facts"},h("span",{},h("b",{},w.n+" of "+g.goal)," sessions"),g.km?h("span",{},h("b",{},f1(w.km)+" of "+f1(g.km))," km"):null,h("span",{},h("b",{},human(w.min))," trained"),h("span",{},h("b",{},st),st===1?" week on goal in a row":" weeks on goal in a row")),
   h("section",{},h("h2",{},"Log a session"),draft?h("div",{class:"row",style:"margin-bottom:12px"},h("button",{class:"btn main",onclick:()=>go("form")},"Continue "+title(draft).toLowerCase()+" from "+short(draft.date))):null,startBtns(t),h("div",{class:"row",style:"margin-top:12px"},fitButton("Add from FIT file"))),
-  h("section",{},h("h2",{},"Latest sessions"),list(all.slice(0,8),"Your sessions will appear here. Pick a type above to log the first one."))]}
+  newRecords(),h("section",{},h("h2",{},"Latest sessions"),list(all.slice(0,8),"Your sessions will appear here. Pick a type above to log the first one."))]}
 function startBtns(date){return h("div",{class:"start"},Object.entries(TYPES).map(([k,v])=>h("button",{class:k,onclick:()=>start(k,date)},v)))}
 function openDay(d){calYear=+d.slice(0,4);calMonth=+d.slice(5,7);calDay=d;go("calendar")}
 
@@ -290,7 +341,9 @@ function viewForm(){const d=draft;if(!d){view="log";return viewLog()}
   const eff=h("div",{class:"effort",role:"group","aria-label":"How hard was it, from 1 to 10"});const de=()=>eff.replaceChildren(...Array.from({length:10},(_,i)=>h("button",{type:"button","aria-pressed":String(d.effort===i+1),onclick:()=>{d.effort=d.effort===i+1?null:i+1;keep();de();eff.children[i].focus()}},i+1)));de();
   form.append(h("div",{},h("span",{style:"font-weight:600;font-size:15px"},"How hard was it? (10 is all-out)"),eff),h("label",{},"Notes",h("textarea",{value:d.notes||"",oninput:e=>{d.notes=e.target.value;keep()}})),more,
     h("p",{class:"danger",id:"formerr",role:"alert"}),h("div",{class:"row"},h("button",{class:"btn main"},"Save session"),h("button",{type:"button",class:"link",onclick:()=>{draft=null;write("draft",null);go("log")}},d.saved?"Discard changes":"Discard"),d.saved?h("button",{type:"button",class:"link danger",onclick:remove},"Delete session"):null));
-  drawMore();showPace();parts.push(form,res);return parts}
+  // A wrong time or power can't be typed over, so it can be taken out. An empty list keeps the Garmin sync from adding it again.
+  const best=h("section",{}),drawBest=()=>{const f=Object.keys(d.fast||{}).filter(k=>RUNS[k]);best.replaceChildren(...(f.length||d.fit?.best?[h("p",{class:"soft"},(f.length?"Fastest times in this run: "+f.map(k=>RUNS[k]+" "+secs(d.fast[k])).join(", ")+". ":""),h("button",{type:"button",class:"link",onclick:()=>{if(d.fast)d.fast={};if(d.fit?.best)d.fit.best=undefined;keep();drawBest()}},"Remove "+(f.length&&d.fit?.best?"times and best power":f.length?"times":"best power")+" from records"))]:[]))};if(d.sport==="Run"||d.sport==="Ride")drawBest();
+  drawMore();showPace();parts.push(form,res,best);return parts}
 function exBlock(x,i,draw){const d=draft,mob=d.type==="mobility",hint=h("div",{class:"row small soft"});
   const showLast=()=>{const l=lastEx(x.name,d.id);hint.replaceChildren(...(l&&setText(l.x)?[h("span",{},"Last time, "+short(l.date)+": "+setText(l.x)),h("button",{type:"button",class:"link",onclick:()=>{x.sets=structuredClone(l.x.sets);if(l.x.unit)x.unit=l.x.unit;draw()}},"Use these sets")]:[]))};showLast();
   const unit=x.unit==="sec"?"Seconds":"Reps";
@@ -383,7 +436,7 @@ function viewProgress(){const all=sessions(),out=[h("h1",{},"Progress")];if(!all
   const weeks=Array.from({length:12},(_,i)=>addDays(monday(today()),-7*(11-i))),wk=weeks.map(weekStats),byMin=opt.measure==="min";
   const ser=Object.keys(TYPES).map(k=>({k,c:`var(--${k})`,v:wk.map(w=>w.a.filter(s=>s.type===k).reduce((t,s)=>t+(byMin?(s.min||0)/60:1),0))})),fm=v=>byMin?human(v*60):String(v);
   out.push(h("section",{},h("h2",{},"Training per week"),h("div",{class:"row"},pick("Show",opt.measure,[["sessions","Sessions"],["min","Hours"]],v=>opt.measure=v)),chart({x:weeks.map(short),series:ser,whole:!byMin,tick:v=>byMin?f1(Math.round(v*10)/10)+" h":f1(v),label:"Training per week, last 12 weeks",tip:i=>"Week of "+short(weeks[i])+"\n"+(ser.filter(s=>s.v[i]).map(s=>TYPES[s.k]+": "+fm(s.v[i])).join("\n")||"No training")}),key(),table(["Week of",...Object.values(TYPES)],weeks.map((w,i)=>[short(w),...ser.map(s=>fm(s.v[i]))]))));
-  out.push(fitnessSection(all),weekLoad(all));
+  out.push(fitnessSection(all),eventSection(),weekLoad(all),recordsSection());
   const names={};for(const s of all)for(const x of s.exercises||[]){if(x.sets?.some(q=>q.reps||q.kg)){const k=s.type+"|"+x.name.toLowerCase();(names[k]??={name:x.name,type:s.type,n:0}).n++}}
   const ks=Object.keys(names).sort((a,b)=>names[b].n-names[a].n);if(ks.length){if(!names[opt.ex])opt.ex=ks[0];const N=names[opt.ex],pts=[];let kg=false,sec=false;const rows=all.filter(s=>s.type===N.type).flatMap(s=>(s.exercises||[]).filter(x=>x.name.toLowerCase()===N.name.toLowerCase()&&x.sets?.length).map(x=>({s,x}))).reverse();
     kg=rows.some(r=>r.x.sets.some(q=>q.kg));const lastUnit=rows.at(-1)?.x.unit;sec=lastUnit==="sec";

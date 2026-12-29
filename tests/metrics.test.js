@@ -63,3 +63,33 @@ test("missing values never produce a number", () => {
   for (const s of [{}, { type: "cardio" }, S("Run", {}), S("Ride", { np: 200 }), S("Swim", { km: 1 }), S("Walk or hike", { up: 5 }), S("Walk or hike", { km: 5 }), { type: "strength" }, { type: "class", min: 5 }])
     for (const [t, b] of [[{}, {}], [T, {}], [{}, B], [T, B]]) for (const [k, v] of Object.entries(M.analyse(s, t, b))) assert.ok(v == null || typeof v !== "number" || isFinite(v), k + " " + v);
 });
+
+const close = (a, b, d) => assert(Math.abs(a - b) <= d, `${a} is not ${b}`), fill = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+test("readiness", () => {
+  const hrv = fill(67, i => 60 + i % 5), rhr = fill(67, i => 48 + i % 3), sleep = fill(67, () => 7.5), end = (a, n, v) => [...a.slice(0, a.length - n), ...Array(n).fill(v)];
+  const go = o => M.readiness({ hrv, rhr, sleep, ...o });
+  assert.equal(go({}).hint, "go"); assert.equal(go({ hrv: end(hrv, 7, 50) }).hint, "easy"); assert.equal(go({ hrv: end(hrv, 7, 80) }).hint, "go"); // high HRV is no warning
+  assert.equal(go({ rhr: end(rhr, 7, 56) }).hint, "watch"); assert.equal(go({ sleep: end(sleep, 1, 6) }).hint, "watch"); assert.equal(go({ sleep: end(sleep, 1, 6.5) }).hint, "go");
+  assert.deepEqual(go({ rhr: end(rhr, 7, 56), sleep: end(sleep, 1, 5) }).warns, ["rhr", "sleep"]); assert.equal(go({ rhr: end(rhr, 7, 56), sleep: end(sleep, 1, 5) }).hint, "easy");
+  assert.equal(go({ hrv: end(hrv, 1, null), sleep: end(sleep, 1, null) }).hint, "wait"); assert.equal(go({ hrv: end(hrv, 1, null) }).hint, "go"); assert(!go({ sleep: end(sleep, 1, null) }).rows.sleep);
+  assert.equal(M.readiness({ rhr }).hint, "go"); assert.equal(M.readiness({ rhr: end(rhr, 1, null) }).hint, "wait");
+  assert.deepEqual([M.readiness({ hrv: end(Array(67).fill(null), 13, 60) }).hint, M.readiness({ hrv: end(Array(67).fill(null), 13, 60) }).most], ["new", 13]); assert.equal(M.readiness({}).most, 0);
+});
+test("forecast", () => {
+  close(fill(14, i => M.taperShare(i + 1)).reduce((a, b) => a + b, 0) / 14, .5, .002); assert.equal(M.taperShare(15), 1); assert(M.taperShare(1) < M.taperShare(14));
+  const loads = fill(60, i => i % 2 ? 100 : 0), a = M.forecast(loads, 350, 30), b = M.forecast(loads, 350, 30, false);
+  let c = 0, f = 0; for (const x of [...loads, ...Array(29).fill(50)]) { c += (x - c) / 42; f += (x - f) / 7; }
+  close(b.curve.at(-1).ctl, c, 1e-9); close(b.curve.at(-1).tsb, c - f, 1e-9); assert.equal(b.curve.length, 31); assert.equal(a.plan.length, 29); close(b.curve[0].ctl, M.pmc(loads).at(-1).ctl, 1e-9);
+  assert(a.curve.at(-1).tsb > b.curve.at(-1).tsb + 5 && a.curve.at(-1).ctl < b.curve.at(-1).ctl); close(a.plan.slice(-14).reduce((x, y) => x + y, 0), 350, 2);
+  const one = M.forecast(loads, 350, 1); assert.equal(one.plan.length, 0); assert.equal(one.curve.length, 2); assert.equal(M.forecast(loads, 350, 0), null); assert.equal(M.forecast([], 350, 9), null);
+});
+test("records", () => {
+  const lift = (id, date, name, kg, reps, o) => ({ id, date, type: "strength", exercises: [{ name, sets: [{ kg, reps }], ...o }] }), run = (id, date, fast, o) => ({ id, date, type: "cardio", sport: "Run", fast, ...o });
+  const all = [lift("c", "2026-12-03", "squat ", 110, 5), lift("a", "2026-12-01", "Squat", 100, 5), lift("b", "2026-12-02", "Squat", 100, 5), lift("d", "2026-12-04", "Unknown exercise", 200, 5), lift("e", "2026-12-04", "Pull-up", undefined, 9), lift("f", "2026-12-04", "Plank", 20, 9, { unit: "sec" }),
+    run("r1", "2026-12-01", { 1000: 240, 5000: 1300 }), run("r2", "2026-12-05", { 1000: 230, 5000: 1300, 10000: 60 }, { fit: { best: { 60: 400 } } }), run("r3", "2026-12-06", {}), { ...run("x", "2026-12-06", { 1000: 200 }), sport: "Ride", fit: { best: { 60: 500 } } },
+    { id: "h", date: "2026-12-01", type: "cardio", sport: "Walk or hike", km: 4, pack: 40, up: 100 }, { id: "i", date: "2026-12-02", type: "cardio", sport: "Walk or hike", km: 12, pack: 20 }];
+  const r = Object.fromEntries(M.records(all).map(x => [x.group + "|" + x.key, x]));
+  assert.deepEqual(Object.keys(r).sort(), ["bikePower|60", "hike|km", "hike|pack", "hike|up", "lift|squat", "runPower|60", "run|1000", "run|5000"]);
+  assert.equal(r["lift|squat"].id, "c"); assert.equal(r["lift|squat"].prevDate, "2026-12-01"); assert.equal(r["run|1000"].v, 230); assert.equal(r["run|1000"].prev, 240); assert.equal(r["run|5000"].id, "r1"); assert.equal(r["run|5000"].prev, undefined); assert.equal(r["hike|pack"].v, 20); assert.equal(r["bikePower|60"].v, 500);
+  assert.equal(M.records(all.filter(s => s.id !== "c")).find(x => x.key === "squat").id, "a"); assert.deepEqual(M.records([]), []);
+});
